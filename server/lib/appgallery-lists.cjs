@@ -7,8 +7,7 @@
  */
 const { callClient, text, array, cardKind } = require('./appgallery-client.cjs');
 
-// 搜索和「发现更多」都按平板取：和应用市场平板版展示的一致
-const DEVICE = 'tablet';
+const SEARCH_DEVICES = ['tablet', '2in1'];
 const PAGE_SIZE = 25;
 const DISCOVER_MAX_PAGES = 5;
 // 3 页以后基本是不相关的推荐，翻得越多越慢
@@ -21,6 +20,8 @@ const KEYWORD_MAX_LENGTH = 50;
 const APP_CARD = 'normalcard.search';
 const SECTION_CARD = 'subheadercard.search';
 const DISCOVER_TITLE = '发现更多';
+// 华为搜索列表不返回设备支持列表，除跨端比对外，包名里的 PC/2in1 标识可作为补充依据
+const PC_PKG_RE = /(?:^|[._-])(?:pc|2in1|hmpc|ohpc|pchm|pc_hm|hm_pc)(?:$|[._-])|(?:hmpc|ohpc|pchm)$/i;
 
 let discover = null;
 let discoverRequest = null;
@@ -46,8 +47,8 @@ function addApp(apps, row) {
 }
 
 /** 按页取一个客户端卡片列表页；visit(cards) 返回 false 时提前停止 */
-async function walkPages(firstPage, maxPages, extra, visit, signal) {
-  const call = (method, params) => callClient(method, params, { device: DEVICE, signal });
+async function walkPages(firstPage, maxPages, extra, visit, device, signal) {
+  const call = (method, params) => callClient(method, params, { device, signal });
   const page = await call('client.getPageDetail', { ...firstPage, pageNum: 1, pageSize: PAGE_SIZE, ...extra });
   let cardList = array(page.pages).find((item) => item?.data?.cardlist)?.data.cardlist;
   if (!Array.isArray(cardList?.layoutData)) throw new Error(`AppGallery ${firstPage.pageId} page is invalid`);
@@ -80,7 +81,7 @@ async function loadDiscoverApps() {
       }
     }
     return true;
-  }, AbortSignal.timeout(20_000));
+  }, 'tablet', AbortSignal.timeout(20_000));
   if (!apps.size) throw new Error('AppGallery 发现更多 lists no apps');
   return Array.from(apps.values());
 }
@@ -97,20 +98,56 @@ async function getAppGalleryDiscoverApps() {
 }
 
 async function loadSearch(keyword) {
-  const apps = new Map();
-  await walkPages(
-    { pageId: 'searchApp' },
-    SEARCH_MAX_PAGES,
-    { businessParam: { keyword: encodeURIComponent(keyword) } },
-    (cards) => {
+  const signal = AbortSignal.timeout(20_000);
+  const extra = { businessParam: { keyword: encodeURIComponent(keyword) } };
+  const results = await Promise.allSettled(SEARCH_DEVICES.map(async (device) => {
+    const apps = new Map();
+    await walkPages({ pageId: 'searchApp' }, SEARCH_MAX_PAGES, extra, (cards) => {
       for (const card of cards) {
         if (cardKind(card) === APP_CARD) for (const row of array(card.data)) addApp(apps, row);
       }
-      return true;
-    },
-    AbortSignal.timeout(20_000)
-  );
-  return Array.from(apps.values());
+    }, device, signal);
+    return apps;
+  }));
+
+  const tabletApps = results[0].status === 'fulfilled' ? results[0].value : null;
+  const pcApps = results[1].status === 'fulfilled' ? results[1].value : null;
+  const bothOk = Boolean(tabletApps && pcApps);
+
+  // 同名应用在平板/手机端存在独立版本（非 2in1）时，2in1 端查到的同名条目即为 PC 版（如微信、QQ、钉钉）
+  const mobileOnlyNames = new Set();
+  if (bothOk) {
+    for (const [id, app] of tabletApps) {
+      if (!pcApps.has(id) && app.name) mobileOnlyNames.add(app.name.toLowerCase());
+    }
+  }
+
+  // 按设备顺序去重，避免响应快慢影响结果。名称命中的电脑应用排在平板推荐之前。
+  const query = keyword.toLowerCase();
+  const matches = [];
+  const related = [];
+  const seen = new Set();
+  for (const result of results) {
+    if (result.status === 'rejected') continue;
+    for (const [id, app] of result.value) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const nameLower = app.name.toLowerCase();
+      const nameMatched = nameLower.includes(query);
+      const inPc = Boolean(pcApps?.has(id));
+      const isPc = inPc && (
+        (bothOk && mobileOnlyNames.has(nameLower)) ||
+        (bothOk && !tabletApps.has(id) && nameMatched) ||
+        PC_PKG_RE.test(app.pkg_name)
+      );
+      const item = isPc ? { ...app, is_pc: true } : app;
+      (nameMatched ? matches : related).push(item);
+    }
+  }
+  const failure = results.find((result) => result.status === 'rejected');
+  if (failure && !seen.size) throw failure.reason;
+  matches.push(...related);
+  return { apps: matches, complete: !failure };
 }
 
 /** 搜索应用；keyword 为空或过长返回 null */
@@ -124,9 +161,11 @@ async function searchAppGallery(rawKeyword) {
   if (searchInFlight.has(keyword)) return searchInFlight.get(keyword);
   if (searchInFlight.size >= SEARCH_MAX_IN_FLIGHT) throw new Error('Too many AppGallery search requests');
 
-  const request = loadSearch(keyword).then((apps) => {
-    if (searchCache.size >= SEARCH_CACHE_MAX) searchCache.delete(searchCache.keys().next().value);
-    searchCache.set(keyword, { apps, expiresAt: Date.now() + SEARCH_TTL_MS });
+  const request = loadSearch(keyword).then(({ apps, complete }) => {
+    if (complete) {
+      if (searchCache.size >= SEARCH_CACHE_MAX) searchCache.delete(searchCache.keys().next().value);
+      searchCache.set(keyword, { apps, expiresAt: Date.now() + SEARCH_TTL_MS });
+    }
     return apps;
   }).finally(() => searchInFlight.delete(keyword));
   searchInFlight.set(keyword, request);

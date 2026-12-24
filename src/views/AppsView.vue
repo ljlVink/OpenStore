@@ -39,7 +39,10 @@
               <template #error><span class="icon-placeholder"><el-icon><Picture /></el-icon></span></template>
             </el-image>
             <span class="app-text">
-              <span class="app-name">{{ app.name }}</span>
+              <span class="app-name-row">
+                <span class="app-name">{{ app.name }}</span>
+                <span v-if="app.is_pc" class="pc-badge" title="鸿蒙电脑版">PC</span>
+              </span>
               <span class="app-description">{{ app.brief_desc || app.kind_name }}</span>
             </span>
             <span class="detail-label">查看</span>
@@ -285,6 +288,9 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--el-color-primar
 .app-icon { width: 52px; height: 52px; border-radius: 13px; flex-shrink: 0; }
 .icon-placeholder { display: grid; place-items: center; width: 100%; height: 100%; background: var(--el-fill-color); color: var(--el-text-color-placeholder); }
 .app-text { display: flex; flex: 1; flex-direction: column; gap: 5px; min-width: 0; }
+.app-name-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.app-name-row .app-name { min-width: 0; }
+.pc-badge { flex-shrink: 0; padding: 1px 6px; border: 1px solid var(--el-color-primary-light-7); border-radius: 5px; background: var(--el-color-primary-light-9); color: var(--el-color-primary); font-size: 11px; font-weight: 600; line-height: 1.45; letter-spacing: 0.02em; }
 .app-name, .app-description { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .app-name { font-size: 16px; font-weight: 550; }
 .app-description { color: var(--el-text-color-secondary); font-size: 12px; }

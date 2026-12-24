@@ -30,7 +30,8 @@ const EXPLORE_CARD_KINDS = {
   'whiteverticalslidercard.recomend': 'list',
   'appiconrollingcard.extenal': 'icons'
 };
-const EXPLORE_APP_LIMIT = { story: 4, list: 5, icons: 12 };
+const EXPLORE_APP_LIMIT = { story: 4, list: 5, icons: 16 };
+const FLEX_XL_COLUMNS = /(?:^|;)xl:(\d+)/;
 let explore = null;
 let exploreRequest = null;
 
@@ -130,7 +131,9 @@ const topicIdOf = (item) =>
 
 function exploreApps(item, limit) {
   const apps = new Map();
-  for (const row of [...array(item?.refsList_app_short), ...array(item?.refsList_app)]) {
+  const candidates = [...array(item?.refsList_app_short), ...array(item?.refsList_app)];
+  if (item?.refs_app) candidates.push(item.refs_app);
+  for (const row of candidates) {
     const id = text(row?.appId);
     const icon = text(row?.icon);
     if (!/^C\d+$/.test(id) || apps.has(id) || !/^https:\/\//i.test(icon)) continue;
@@ -138,6 +141,14 @@ function exploreApps(item, limit) {
     if (apps.size >= limit) break;
   }
   return Array.from(apps.values());
+}
+
+/** 从华为下发的 flex.align（如 "xs:1;md:2;lg:2;l1:2;xl:3"）里读出宽屏列数（2 或 3），没有则 0（交错大卡） */
+function exploreColumns(group) {
+  const match = FLEX_XL_COLUMNS.exec(text(group?.flex?.align));
+  if (!match) return 0;
+  const cols = Number(match[1]);
+  return cols >= 2 && cols <= 3 ? cols : 0;
 }
 
 /**
@@ -175,7 +186,12 @@ function parseExploreGroup(group, seen, topics) {
       });
     }
   }
-  return { title: text(group?.title), cards };
+  return {
+    title: text(group?.title),
+    subtitle: text(group?.data?.[0]?.subtitle),
+    columns: exploreColumns(group),
+    cards
+  };
 }
 
 async function loadExplore() {

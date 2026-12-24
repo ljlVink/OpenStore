@@ -18,18 +18,26 @@ const num = (value) => {
   const n = Number(value);
   return Number.isFinite(n) ? n : 0;
 };
-// 不存在或已下架的应用：rtnCode 102「app is filtered by appInfo」
-const NOT_FOUND_RTN_CODE = '102';
+// 102「app is filtered by appInfo」也可能只是当前设备不可见。
+const FILTERED_RTN_CODE = '102';
+const DETAIL_DEVICES = [
+  { device: 'phone', code: '0' },
+  { device: '2in1', code: '15' },
+  { device: 'tablet', code: '4' }
+];
 // 评论卡 objectInfo.bizType 即应用类型（与网页版 kindTypeId 一致）
 const KIND_TYPE_NAMES = { 2: '游戏', 13: '应用' };
-// 截图优先用手机版（设备码 0）
-const PHONE_DEVICE_CODE = '0';
 
 const cardsOf = (page) => array(array(page?.pages)[0]?.data?.cardlist?.layoutData);
 const listRow = (card) => array(array(card?.data)[0]?.list)[0];
 
+function appoidOf(app) {
+  const id = text(app.appoid) || text(app.id);
+  return /^[a-f\d]{32}$/i.test(id) ? id : null;
+}
+
 /** 客户端详情页 → 应用信息；页面里没有应用头部卡时返回 null */
-function mapAppPage(page) {
+function mapAppPage(page, deviceCode) {
   const cards = cardsOf(page);
   const card = (suffix) => cards.find((item) => text(item?.type).endsWith(suffix));
   const header = listRow(card('appdetailheaderunioncard'));
@@ -40,11 +48,12 @@ function mapAppPage(page) {
   const about = listRow(card('appdetailaboutcard'));
   const comment = array(card('fl.card.comment')?.data)[0];
   const materials = array(listRow(card('appdetailpreviewcard'))?.multipleDeviceMaterials);
-  const screenshots = materials.find((item) => array(item?.deviceTypes).includes(PHONE_DEVICE_CODE)) || materials[0];
+  const screenshots = materials.find((item) => array(item?.deviceTypes).includes(deviceCode)) || materials[0];
   const paid = num(app.payInfo?.payApp) !== 0;
 
   return {
     app_id: text(app.appId),
+    appoid: appoidOf(app),
     name: text(app.name),
     pkg_name: text(app.packageName),
     developer_name: text(about?.developer) || text(header.developer),
@@ -103,39 +112,53 @@ function parseDetailPage(page) {
   return out;
 }
 
-function parseVersionHistory(page) {
+function parseVersionHistory(page, info) {
   const versions = array(page?.pages)
     .flatMap((item) => array(item?.data?.cardlist?.layoutData))
     .flatMap((card) => array(card?.data))
     .flatMap((item) => array(item?.list))
     .flatMap((row) => array(row?.versionHistories));
-  return versions.map((entry) => ({
-    version: text(entry.version),
-    version_code: num(entry.versionCode),
-    release_date: num(entry.releaseDate),
-    new_features: text(entry.featureDesc)
-  }));
+  return versions.map((entry) => {
+    const versionCode = num(entry.versionCode);
+    const releaseDate = num(entry.releaseDate);
+    // 同一版本可能重新上架，只有版本码和发布时间均匹配时才能用详情页的 appoid。
+    const current = versionCode > 0 && versionCode === info.version_code &&
+      releaseDate > 0 && releaseDate === info.release_date;
+    return {
+      version: text(entry.version),
+      version_code: versionCode,
+      release_date: releaseDate,
+      new_features: text(entry.featureDesc),
+      appoid: appoidOf(entry) ?? (current ? info.appoid : null)
+    };
+  });
 }
 
 async function loadApp(id) {
   const signal = AbortSignal.timeout(12_000);
-  const page = (pageId) => callClient('client.getPageDetail', { pageId, pageNum: 1, pageSize: 100 }, { signal });
   const byAppId = APP_ID_RE.test(id);
+  const detailId = byAppId ? `app|${id}` : `package|${id}`;
+  const page = async (pageId, device) => {
+    try {
+      return await callClient('client.getPageDetail', { pageId, pageNum: 1, pageSize: 100 }, { device, signal });
+    } catch (error) {
+      if (String(error?.rtnCode) === FILTERED_RTN_CODE) return null;
+      throw error;
+    }
+  };
 
-  try {
-    // 按 appId 查时详情和版本历史并行；按包名查要先从详情页拿到 appId
-    const [detail, knownHistory] = await Promise.all([
-      page(byAppId ? `app|${id}` : `package|${id}`),
-      byAppId ? page(`versionHistories|${id}`) : null
-    ]);
-    const info = mapAppPage(detail);
+  for (const { device, code } of DETAIL_DEVICES) {
+    // 常用的手机 appId 查询保持并行；切换设备或按包名查时，先确认详情再取同设备的历史。
+    const [detail, knownHistory] = byAppId && device === 'phone'
+      ? await Promise.all([page(detailId, device), page(`versionHistories|${id}`, device)])
+      : [await page(detailId, device)];
+    if (!detail) continue;
+    const info = mapAppPage(detail, code);
     if (!info) throw new Error('AppGallery app detail page has no app header');
-    const history = knownHistory || await page(`versionHistories|${info.app_id}`);
-    return { info, versions: parseVersionHistory(history) };
-  } catch (error) {
-    if (String(error?.rtnCode) === NOT_FOUND_RTN_CODE) return null;
-    throw error;
+    const history = knownHistory === undefined ? await page(`versionHistories|${info.app_id}`, device) : knownHistory;
+    return { info, versions: parseVersionHistory(history, info) };
   }
+  return null;
 }
 
 /** id 可以是 appId（C 开头）或包名；不存在返回 null */

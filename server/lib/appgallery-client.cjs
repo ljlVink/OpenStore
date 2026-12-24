@@ -28,7 +28,8 @@ function expectOk(data, label) {
 const clientBody = (device) => ({
   harmonyDeviceType: device,
   serviceType: 80,
-  phoneType: 'SCA-AL00',
+  // 部分电脑应用（如虚拟机）还会按具体机型过滤，2in1 使用 MateBook 14 的型号。
+  phoneType: device === '2in1' ? 'MNTXM-32A' : 'SCA-AL00',
   clientPackage: 'com.huawei.hmsapp.appgallery',
   clientVersion: '7.7.1',
   clientVersionCode: '1470701300',

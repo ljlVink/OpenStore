@@ -135,9 +135,11 @@ export interface ExploreCard {
   apps: ExploreApp[];
 }
 
-/** 探索页的一个栏目；title 为空的栏目不显示标题 */
+/** 探索页的一个栏目；title 为空的栏目不显示标题，columns 为 0/空时走交错大卡布局 */
 export interface ExploreSection {
   title: string;
+  subtitle?: string;
+  columns?: number;
   cards: ExploreCard[];
 }
 

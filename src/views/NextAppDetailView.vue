@@ -111,7 +111,19 @@
                 <li v-for="item in visibleUpdates" :key="item.key" class="update-item">
                   <div class="update-item-head">
                     <span class="update-version">{{ item.version }}</span>
-                    <span class="update-date">{{ item.dateText }}</span>
+                    <div class="update-actions">
+                      <span class="update-date">{{ item.dateText }}</span>
+                      <el-button
+                        size="small"
+                        plain
+                        round
+                        type="primary"
+                        :icon="DocumentCopy"
+                        :disabled="!item.appoid"
+                        :title="item.appoid || '华为应用市场未提供此版本的 appoid'"
+                        @click="copyAppoid(item.appoid)"
+                      >复制 appoid</el-button>
+                    </div>
                   </div>
                   <p v-if="item.description" class="update-desc">{{ item.description }}</p>
                 </li>
@@ -205,7 +217,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onActivated, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ArrowDown, Clock, Picture } from '@element-plus/icons-vue';
+import { ArrowDown, Clock, DocumentCopy, Picture } from '@element-plus/icons-vue';
 import HarmonyShareIcon from '../components/HarmonyShareIcon.vue';
 import DeviceIcon, { type DeviceKind } from '../components/DeviceIcon.vue';
 import { ElMessage } from 'element-plus';
@@ -241,11 +253,21 @@ const updateRecords = computed(() =>
   versions.value.map((entry) => ({
     key: `${entry.version}@${entry.release_date}`,
     version: entry.version,
-    time: entry.release_date,
+    appoid: entry.appoid,
     dateText: formatUpdateDay(entry.release_date),
     description: entry.new_features
   }))
 );
+
+const copyAppoid = async (appoid: string | null) => {
+  if (!appoid) return;
+  try {
+    await navigator.clipboard.writeText(appoid);
+    ElMessage.success('已复制 appoid');
+  } catch {
+    window.prompt('无法写入剪贴板，请手动复制 appoid', appoid);
+  }
+};
 
 const visibleUpdates = computed(() => updateRecords.value.slice(0, updatesShown.value));
 const hasMoreUpdates = computed(() => updatesShown.value < updateRecords.value.length);
@@ -821,13 +843,21 @@ onUnmounted(() => {
 
 .update-item-head {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  align-items: baseline;
-  gap: 12px;
+  align-items: center;
+  gap: 6px 12px;
   margin-bottom: 6px;
 }
 
+.update-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .update-version {
+  overflow-wrap: anywhere;
   font-size: 14px;
   font-weight: 700;
   color: var(--el-text-color-primary);
@@ -1102,8 +1132,11 @@ onUnmounted(() => {
   }
 
   .panel {
-    padding: 14px 16px;
     border-radius: 14px;
+  }
+
+  .panel:not(.update-panel) {
+    padding: 14px 16px;
   }
 
   .panel-title {

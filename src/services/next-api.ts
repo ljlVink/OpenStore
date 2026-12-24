@@ -3,6 +3,7 @@ import axios, { isAxiosError } from 'axios';
 /** 华为应用市场的应用信息（服务端 /api/public/app-detail 实时读取，字段为 snake_case） */
 export interface AppGalleryAppInfo {
   app_id: string;
+  appoid: string | null;
   name: string;
   pkg_name: string;
   developer_name: string;
@@ -31,6 +32,7 @@ export interface AppGalleryAppInfo {
 
 /** 一条版本记录（华为只给最近 25 个版本） */
 export interface AppGalleryVersion {
+  appoid: string | null;
   version: string;
   version_code: number;
   /** 发布时间（毫秒） */
@@ -53,6 +55,8 @@ export interface AppGalleryListApp {
   kind_name: string;
   version: string;
   size_bytes: number;
+  /** 鸿蒙电脑（2in1）版本标识，搜索结果中用于区分同名 PC 版与移动版 */
+  is_pc?: boolean;
 }
 
 export type AppGalleryCatalog = 'apps' | 'games';
